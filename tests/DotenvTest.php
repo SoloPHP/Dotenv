@@ -8,7 +8,11 @@ use FilesystemIterator;
 use InvalidArgumentException;
 use Override;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresFunction;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+use RecursiveDirectoryIterator;
+use RecursiveIteratorIterator;
 use RuntimeException;
 use Solo\Dotenv\Dotenv;
 use Solo\Dotenv\Exception\ParseException;
@@ -36,8 +40,9 @@ final class DotenvTest extends TestCase
     {
         $_ENV = $this->savedEnv;
         $_SERVER = $this->savedServer;
-        foreach (new FilesystemIterator($this->tmpDir) as $file) {
-            if ($file->isDir()) {
+        $files = new RecursiveDirectoryIterator($this->tmpDir, FilesystemIterator::SKIP_DOTS);
+        foreach (new RecursiveIteratorIterator($files, RecursiveIteratorIterator::CHILD_FIRST) as $file) {
+            if ($file->isDir() && (!$file->isLink() || DIRECTORY_SEPARATOR === '\\')) {
                 rmdir($file->getPathname());
             } else {
                 unlink($file->getPathname());
@@ -71,16 +76,31 @@ final class DotenvTest extends TestCase
         Dotenv::read($this->tmpDir . '/missing');
     }
 
-    public function testAReadFailureLeavesEarlierFilesUnapplied(): void
+    public function testEmptyBaseDirectoryIsRejectedEvenWithoutFiles(): void
     {
-        file_put_contents($this->tmpDir . '/.env', 'PORT=9000');
-        mkdir($this->tmpDir . '/.env.local');
+        $this->expectException(RuntimeException::class);
+        Dotenv::read('', []);
+    }
+
+    public function testEmptyFilenameIsRejected(): void
+    {
+        $this->expectException(InvalidArgumentException::class);
+        Dotenv::read($this->tmpDir, ['']);
+    }
+
+    #[TestWith(['config-dir'])]
+    #[TestWith(['.env.local/'])]
+    public function testAReadFailureLeavesEarlierFilesUnapplied(string $override): void
+    {
+        file_put_contents($this->tmpDir . '/.env', 'PORT=8000');
+        file_put_contents($this->tmpDir . '/.env.local', 'PORT=9000');
+        mkdir($this->tmpDir . '/config-dir');
 
         try {
-            Dotenv::load($this->tmpDir, populateServer: true);
-            self::fail('Expected a directory in place of a file to abort the load.');
+            Dotenv::load($this->tmpDir, ['.env', $override], populateServer: true);
+            self::fail('Expected an invalid path to abort the load.');
         } catch (RuntimeException $exception) {
-            self::assertStringContainsString('.env.local', $exception->getMessage());
+            self::assertStringContainsString($override, $exception->getMessage());
         }
 
         self::assertSame([], $_ENV);
@@ -93,14 +113,78 @@ final class DotenvTest extends TestCase
         Dotenv::read($this->tmpDir, ['missing/config.env']);
     }
 
-    public function testABrokenSymlinkIsNotAnOptionalFile(): void
+    private function createLink(string $target, string $name = '.env'): void
     {
-        if (!@symlink($this->tmpDir . '/missing-target', $this->tmpDir . '/.env')) {
+        if (!@symlink($this->tmpDir . '/' . $target, $this->tmpDir . '/' . $name)) {
             self::markTestSkipped('Symbolic links are not available.');
         }
+    }
+
+    private function replaceLink(string $name): void
+    {
+        // A rename in this process would invalidate PHP's own realpath cache.
+        $code = 'exit(rename($argv[1], $argv[1] . ".old") && rename($argv[1] . ".next", $argv[1]) ? 0 : 1);';
+        $process = proc_open([PHP_BINARY, '-r', $code, $this->tmpDir . '/' . $name], [], $pipes);
+        self::assertIsResource($process);
+        self::assertSame(0, proc_close($process));
+    }
+
+    #[RequiresFunction('symlink')]
+    public function testABrokenSymlinkIsNotAnOptionalFile(): void
+    {
+        $this->createLink('missing-target');
 
         $this->expectException(RuntimeException::class);
         Dotenv::read($this->tmpDir);
+    }
+
+    #[RequiresFunction('symlink')]
+    #[RequiresFunction('proc_open')]
+    #[RequiresFunction('proc_close')]
+    public function testReadFollowsAReplacedSymlinkWithoutRestartingPhp(): void
+    {
+        file_put_contents($this->tmpDir . '/first', 'PORT=8000');
+        file_put_contents($this->tmpDir . '/second', 'PORT=9000');
+        $this->createLink('first');
+        symlink($this->tmpDir . '/second', $this->tmpDir . '/.env.next');
+
+        $uri = 'file:///' . ltrim(str_replace(DIRECTORY_SEPARATOR, '/', $this->tmpDir), '/');
+        $cwd = getcwd();
+        self::assertTrue(chdir($this->tmpDir));
+        try {
+            self::assertSame(['PORT' => '8000'], Dotenv::read('.'));
+            self::assertSame(['PORT' => '8000'], Dotenv::read($uri));
+
+            $this->replaceLink('.env');
+
+            self::assertSame(['PORT' => '9000'], Dotenv::read('.'));
+            self::assertSame(['PORT' => '9000'], Dotenv::read($uri));
+        } finally {
+            chdir($cwd);
+        }
+    }
+
+    #[RequiresFunction('symlink')]
+    #[RequiresFunction('proc_open')]
+    #[RequiresFunction('proc_close')]
+    public function testNestedFilesFollowTheSameReleaseAsTopLevelFiles(): void
+    {
+        foreach (['first', 'second'] as $release) {
+            $dir = $this->tmpDir . '/' . $release;
+            mkdir($dir . '/config', 0700, true);
+            file_put_contents($dir . '/config/app.env', "NESTED=$release");
+            file_put_contents($dir . '/.env', "ROOT=$release");
+        }
+
+        $this->createLink('first', 'current');
+        $this->createLink('second', 'current.next');
+        $base = $this->tmpDir . '/current';
+        $files = ['config/app.env', '.env'];
+        self::assertSame(['NESTED' => 'first', 'ROOT' => 'first'], Dotenv::read($base, $files));
+
+        $this->replaceLink('current');
+
+        self::assertSame(['NESTED' => 'second', 'ROOT' => 'second'], Dotenv::read($base, $files));
     }
 
     public function testAnUnreadableFileIsAnError(): void
@@ -109,6 +193,9 @@ final class DotenvTest extends TestCase
         file_put_contents($path, 'PORT=8000');
         chmod($path, 0);
 
+        set_error_handler(static function (): never {
+            throw new \Error('File warnings should not reach the application error handler.');
+        });
         try {
             // Windows only marks the file read-only, and root reads it anyway.
             if (is_readable($path)) {
@@ -118,6 +205,7 @@ final class DotenvTest extends TestCase
             $this->expectException(RuntimeException::class);
             Dotenv::read($this->tmpDir);
         } finally {
+            restore_error_handler();
             // A read-only file cannot be deleted on Windows, so restore the bits for tearDown().
             chmod($path, 0644);
         }
@@ -276,6 +364,9 @@ final class DotenvTest extends TestCase
             'padded and signed' => [' +00042 ', 42],
             'negative' => ['-0042', -42],
             'zero' => ['000', 0],
+            'signed zero' => ['-000', 0],
+            'only a sign' => ['+', null],
+            'padded maximum' => ['+000' . PHP_INT_MAX, PHP_INT_MAX],
             'minimum' => [(string) PHP_INT_MIN, PHP_INT_MIN],
             'maximum' => [(string) PHP_INT_MAX, PHP_INT_MAX],
             'below minimum' => [$belowMinimum, null],
@@ -287,6 +378,16 @@ final class DotenvTest extends TestCase
             'empty' => ['', null],
             'missing' => [null, null],
         ];
+    }
+
+    public function testInvalidZeroPaddedIntegerDoesNotExhaustTheRegexBacktrackLimit(): void
+    {
+        $_ENV['NUMBER'] = str_repeat('0', 2000) . 'x';
+
+        $value = Dotenv::int('NUMBER', 91);
+
+        self::assertSame(PREG_NO_ERROR, preg_last_error());
+        self::assertSame(91, $value);
     }
 
     public function testBoolRecognizesCommonTokensAndDefaultsForUnknownOrMissingValues(): void

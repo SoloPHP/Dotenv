@@ -70,8 +70,9 @@ Dotenv::load(__DIR__, ['.env', '.env.testing']); // a test configuration
 Dotenv::load(__DIR__, ['config/app.env']);       // a file in a subdirectory
 ```
 
-Filenames are relative to the directory. The directory, and any subdirectory a
-filename names, must exist.
+Filenames are relative to the base directory. The base directory and all
+subdirectories in the path must exist. Pass a filename such as `config/app.env`.
+A trailing slash, as in `config/app.env/`, raises `RuntimeException`.
 
 ## Let the server win, or not
 
@@ -99,8 +100,22 @@ $values = Dotenv::read(__DIR__, ['.env', '.env.local']);
 // ['APP_ENV' => 'production', 'APP_DEBUG' => 'no', ...]
 ```
 
-Use it to build a configuration object, or to check every file in a deployment
-step: it throws on the first invalid file and changes nothing.
+Use it to build a configuration object or to validate files during deployment.
+The first invalid file stops the read and leaves the environment unchanged.
+
+### Read again after a deployment
+
+If a deployment switches the `current` symlink to a new release, a long-running
+worker can read the new files on its next call. Pass the symlink path directly
+so that each call can resolve it.
+
+```php
+$values = Dotenv::read('/srv/app/current', ['config/app.env', '.env.local']);
+```
+
+Calling `load()` again still protects existing values, including those loaded
+earlier. Use `overwrite: true` only if the files should also replace server
+values in `$_ENV`. Keys removed from the files stay in the environment.
 
 ## Handle errors
 
@@ -109,7 +124,7 @@ step: it throws on the first invalid file and changes nothing.
 | Problem | Exception |
 | --- | --- |
 | A malformed line, an invalid name or an unterminated quote | `ParseException`, an `InvalidArgumentException` |
-| A missing or inaccessible directory, an unreadable file or a broken symlink | `RuntimeException` |
+| A missing or inaccessible directory, a trailing slash, an unreadable file or a broken symlink | `RuntimeException` |
 | An empty filename or one containing a null byte | `InvalidArgumentException` |
 
 ```text

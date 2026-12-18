@@ -24,10 +24,12 @@ final class EnvParser
             $contents = substr($contents, strlen(self::UTF8_BOM));
         }
 
-        $result = [];
-        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $contents));
+        if (str_contains($contents, "\r")) {
+            $contents = str_replace(["\r\n", "\r"], "\n", $contents);
+        }
 
-        foreach ($lines as $index => $line) {
+        $result = [];
+        foreach (explode("\n", $contents) as $index => $line) {
             $line = ltrim($line, " \t");
             if ($line === '' || $line[0] === '#') {
                 continue;
@@ -104,7 +106,7 @@ final class EnvParser
     /** A comment starts at a # that follows a space or a tab. */
     private static function stripComment(#[SensitiveParameter] string $text): string
     {
-        if (preg_match('/[ \t]#/', $text, $comment, PREG_OFFSET_CAPTURE) === 1) {
+        if (str_contains($text, '#') && preg_match('/[ \t]#/', $text, $comment, PREG_OFFSET_CAPTURE) === 1) {
             $text = substr($text, 0, $comment[0][1]);
         }
 

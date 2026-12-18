@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Solo\Dotenv;
 
 use InvalidArgumentException;
-use RuntimeException;
+use Solo\Dotenv\Internal\EnvFileReader;
 
 final class Dotenv
 {
@@ -19,32 +19,7 @@ final class Dotenv
      */
     public static function read(string $baseDir, array $filenames = self::DEFAULT_FILES): array
     {
-        $prefix = rtrim($baseDir, '/') . '/';
-        // Looking up "." inside a directory also checks permission to traverse it.
-        if ($baseDir === '' || !is_dir($prefix . '.')) {
-            throw new RuntimeException("Cannot access dotenv directory: $baseDir");
-        }
-
-        $values = [];
-        foreach ($filenames as $filename) {
-            if ($filename === '' || str_contains($filename, "\0")) {
-                throw new InvalidArgumentException('Expected a non-empty dotenv filename without null bytes.');
-            }
-
-            $path = $prefix . $filename;
-            if (!file_exists($path) && !is_link($path) && is_dir(dirname($path) . '/.')) {
-                continue;
-            }
-
-            $contents = is_file($path) ? @file_get_contents($path) : false;
-            if ($contents === false) {
-                throw new RuntimeException("Cannot read dotenv file: $path");
-            }
-
-            $values = array_replace($values, EnvParser::parse($contents, $path));
-        }
-
-        return $values;
+        return EnvFileReader::read($baseDir, $filenames);
     }
 
     /**
@@ -90,12 +65,16 @@ final class Dotenv
             return $value;
         }
 
-        if (!is_string($value) || preg_match('/\A([+-]?)0*([0-9]+)\z/', trim($value, " \t\r\n"), $parts) !== 1) {
+        if (!is_string($value) || preg_match('/\A([+-]?)([0-9]+)\z/', trim($value, " \t\r\n"), $parts) !== 1) {
             return $default;
         }
 
-        // Leading zeros are stripped above; FILTER_VALIDATE_INT rejects values outside the platform range.
-        $integer = filter_var($parts[1] . $parts[2], FILTER_VALIDATE_INT);
+        $digits = ltrim($parts[2], '0');
+        if ($digits === '') {
+            return 0;
+        }
+
+        $integer = filter_var($parts[1] . $digits, FILTER_VALIDATE_INT);
         return $integer === false ? $default : $integer;
     }
 

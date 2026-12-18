@@ -15,10 +15,12 @@ Solo Dotenv turns `.env` files into configuration values and does nothing else. 
 
 ```text
 src/
-├── Dotenv.php                 Files, precedence and typed accessors
+├── Dotenv.php                 Public entry point, precedence and typed accessors
 ├── EnvParser.php              Syntax of one file
-└── Exception/
-    └── ParseException.php     Malformed syntax, with source and line
+├── Exception/
+│   └── ParseException.php     Malformed syntax, with source and line
+└── Internal/
+    └── EnvFileReader.php      File access and merging in load order
 ```
 
 ## File syntax
@@ -70,7 +72,8 @@ These lines raise `ParseException`:
 - A path is `<baseDir>/<filename>`. A filename is never absolute, and it may contain subdirectories or `..`.
 - The base directory must exist and allow traversal: the loader looks up `<baseDir>/.`, which needs search permission on the directory. An empty base directory is rejected rather than read as the filesystem root.
 - A missing file is skipped when the directory that would contain it is accessible. Anything else is an error: a missing or inaccessible directory in the path, a directory or another non-regular file in place of the file, a broken symlink, or a file that cannot be read. A typo in a path therefore fails instead of loading nothing.
-- Symlinks to regular files are followed.
+- A filename ending in a directory separator raises `RuntimeException`, even when the file is absent.
+- Symlinks to regular files are followed. Each read refreshes PHP's cached paths for the file and its parent directories. This lets a long-running process pick up a directory symlink replaced between reads, even when the first file is in a subdirectory.
 
 ## Precedence
 
@@ -110,9 +113,10 @@ The test suite checks, among other things:
 - every syntax rule above, including the byte order mark, CR and CRLF line endings, `export`, comments after whitespace and literal hashes;
 - decoding in double quotes, literal single quotes, backslashes in unquoted values, and the absence of interpolation;
 - each rejected form, with the source and line in the exception and without the value in its message or stack trace;
-- merging several files, absent files, a missing base directory, a missing subdirectory, a directory in place of a file and null bytes in filenames;
+- merging several files, absent files, inaccessible paths, trailing separators and null bytes in filenames;
+- reading a replaced file or directory symlink from the same process, including nested configuration files;
 - an aborted load that leaves `$_ENV` and `$_SERVER` untouched;
 - precedence between `$_ENV`, `$_SERVER` and the files, `overwrite`, `populateServer` and repeated loads;
 - `HTTP_*` entries in `$_SERVER`, which neither block file values nor reach the accessors;
-- integer conversion at `PHP_INT_MIN`, `PHP_INT_MAX` and beyond, with fractions, exponents and padding;
+- integer conversion at `PHP_INT_MIN`, `PHP_INT_MAX` and beyond, including malformed numbers with thousands of leading zeros;
 - boolean tokens, and `required()` with missing, empty and non-scalar values.

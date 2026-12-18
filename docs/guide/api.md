@@ -1,8 +1,8 @@
 # Public API reference
 
-This reference describes Solo Dotenv 2.0: PHP 8.3+, no runtime dependencies and the `Solo\Dotenv` namespace. [Getting started](index.md) walks through the setup, and [Behavior in detail](details.md) explains the rules below.
+Solo Dotenv 2.0.1 requires PHP 8.3+ and has no runtime dependencies. All public classes use the `Solo\Dotenv` namespace. [Getting started](index.md) walks through the setup, and [Behavior in detail](details.md) explains the rules below.
 
-The public API consists of three `final` classes. `Dotenv` and `EnvParser` have static methods only and keep no state: every call reads the superglobals as they are. Exception messages are not part of the compatibility promise.
+The public API consists of three `final` classes. `Dotenv` and `EnvParser` have static methods only and keep no state. Each value accessor reads the current superglobals. `read()` and `parse()` work independently of them. Exception messages are not part of the compatibility promise.
 
 | Type | Role |
 |---|---|
@@ -26,11 +26,11 @@ Reads the files in order and returns their assignments merged: a later assignmen
 
 - `$baseDir` must be an existing directory that can be traversed. An empty string is rejected.
 - Each filename is relative to `$baseDir`, even with a leading `/`, and may name subdirectories.
-- A file that does not exist is skipped when its directory exists. Any other path that is not a readable regular file is an error.
+- A missing file is skipped when its directory is accessible. A trailing directory separator, a denied lookup or a failed read raises `RuntimeException`.
 
 | Exception | Thrown when |
 |---|---|
-| `RuntimeException` | `$baseDir` is empty, missing or inaccessible; a directory in a filename is missing; the path is a directory, a broken symlink or an unreadable file |
+| `RuntimeException` | Empty or inaccessible base directory, missing parent directory, trailing directory separator, directory in place of a file, broken symlink or read failure |
 | `InvalidArgumentException` | A filename is empty or contains a null byte |
 | `ParseException` | A file contains malformed syntax |
 

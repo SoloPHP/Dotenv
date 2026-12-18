@@ -4,7 +4,7 @@
 [![PHP Version](https://img.shields.io/badge/PHP-8.3%2B-8892BF.svg)](https://php.net/)
 [![License](https://img.shields.io/packagist/l/solophp/dotenv.svg)](LICENSE)
 
-Strict `.env` loader for PHP. Read layered files as an array, or load them into `$_ENV` and read typed values back. A malformed line fails with its file and line before anything is applied; variables the server already provides keep precedence, and `HTTP_*` request headers never count as environment. No `putenv()`, no interpolation and no runtime dependencies.
+Read layered `.env` files as an array or load them into `$_ENV` and read typed values back. Solo Dotenv checks every file before applying any values. Syntax errors identify the file and line. Server variables take precedence by default, and `HTTP_*` request headers are ignored. No `putenv()`, no interpolation and no runtime dependencies.
 
 ## Installation
 
@@ -33,7 +33,9 @@ $port = Dotenv::int('APP_PORT', 8000); // 8080
 $dsn = Dotenv::required('DB_DSN');     // 'sqlite:/srv/app/data.db'
 ```
 
-`Dotenv::read()` returns the same values as an array without touching the environment, and `EnvParser::parse()` parses a string.
+Use `Dotenv::read(__DIR__)` to get the merged file values without reading or changing `$_ENV` or `$_SERVER`. Use `EnvParser::parse()` to parse a string.
+
+Later files override earlier files. A missing file is optional when its directory is accessible. An unreadable file, a broken symlink or a path such as `.env.local/` raises `RuntimeException`.
 
 ## Documentation
 

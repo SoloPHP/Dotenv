@@ -2,6 +2,16 @@
 
 All notable changes to this project are documented in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.0.1] - 2026-12-18
+
+This patch keeps the 2.0 public API and PHP 8.3 minimum. If you pass custom filenames, remove any trailing directory separators before updating.
+
+### Fixed
+
+- `read()` and `load()` now raise `RuntimeException` for paths such as `.env.local/` and for file access errors that could previously look like missing files. A failed load leaves both superglobals unchanged.
+- Repeated reads follow symlinks replaced between calls, including links to parent directories. This prevents nested and top-level files from resolving to different releases after a deployment.
+- `int()` returns the default for invalid numbers with long runs of leading zeros without exhausting the regex backtracking limit.
+
 ## [2.0.0] - 2026-11-01
 
 This release contains breaking changes. Read the [upgrade guide](UPGRADING.md) before updating.
@@ -34,5 +44,6 @@ This release contains breaking changes. Read the [upgrade guide](UPGRADING.md) b
 
 Initial release.
 
+[2.0.1]: https://github.com/SoloPHP/Dotenv/compare/v2.0.0...v2.0.1
 [2.0.0]: https://github.com/SoloPHP/Dotenv/compare/v1.0.0...v2.0.0
 [1.0.0]: https://github.com/SoloPHP/Dotenv/releases/tag/v1.0.0
