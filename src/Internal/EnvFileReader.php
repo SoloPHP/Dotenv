@@ -79,13 +79,15 @@ final class EnvFileReader
             }
         }
 
-        if (DIRECTORY_SEPARATOR === '\\') {
-            $path = str_replace('/', '\\', $path);
+        $hasDrive = DIRECTORY_SEPARATOR === '\\' && $path[1] === ':';
+        if (!$hasDrive && $path[0] !== DIRECTORY_SEPARATOR && $path[0] !== '/') {
+            $path = rtrim((string) getcwd(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . $path;
         }
 
-        $hasDrive = DIRECTORY_SEPARATOR === '\\' && $path[1] === ':';
-        if (!$hasDrive && $path[0] !== DIRECTORY_SEPARATOR) {
-            $path = getcwd() . DIRECTORY_SEPARATOR . $path;
+        // PHP normalizes the drive prefix but keeps the remaining separators in the cache key.
+        if (DIRECTORY_SEPARATOR === '\\' && $path[1] === ':') {
+            $offset = $path[2] === '/' || $path[2] === '\\' ? 3 : 2;
+            $path = strtoupper($path[0]) . ':\\' . substr($path, $offset);
         }
 
         // A cached ancestor can still resolve nested files through a previous release.
